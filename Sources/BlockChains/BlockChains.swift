@@ -20,7 +20,7 @@ struct BlockChains: App {
     }
 
     func update(_ time: FrameTime) {
-        window.update(dt: Float(time.delta))
+        window.update(dt: Float(time.step))
     }
 
     func draw(_ frame: GPUFrame) {
