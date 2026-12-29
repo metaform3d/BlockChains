@@ -1,0 +1,564 @@
+import LCommon
+
+// TODO: if a swap creates a shot, but also fires a shot, the new shot is destroyed too
+// TODO: swap actions for bombs and rainbows
+
+// MARK: Game State
+// A single state of the game board and it's various valid transformations
+
+struct GameState {
+    enum BlockType {
+        case empty
+        case wall(Int)
+        case plain(Int)
+        case colorShot(Int, Axis2D)
+        case bomb
+        case nuke
+        case undefined
+
+        var color: Int? {
+            switch self {
+            case .plain(let color): return color
+            case .colorShot(let color, _): return color
+            default: return nil
+            }
+        }
+
+        var mobile: Bool {
+            switch self {
+            case .plain, .colorShot, .bomb, .nuke: true
+            case .empty, .wall, .undefined: false
+            }
+        }
+
+        func match(_ other: BlockType) -> Bool {
+            guard let c1 = self.color, let c2 = other.color else { return false }
+            return c1 == c2
+        }
+    }
+
+    enum Delta: CustomStringConvertible {
+        case swap(Square, Square)
+        case score([Square], (Square, BlockType)?)
+        case slide(Square, Square)
+        case emit(Square, BlockType)
+        case line(Square, Axis2D)
+
+        var description: String {
+            switch self {
+            case .swap(let a, let b):
+                "swap(\(a), \(b))"
+            case .score(let squares, let opt):
+                "score(#\(squares.count), \(opt.map { _ in "+" } ?? "-"))"
+            case .slide(let s, let d):
+                "slide(\(s), \(d))"
+            case .emit(let spot, _):
+                "emit(\(spot))"
+            case .line(let origin, let axis):
+                "line(\(origin), \(axis))"
+            }
+        }
+    }
+
+    enum ComboType: Int {
+        case triple
+        case colorShot
+        case bomb
+        case nuke
+    }
+    enum Symmetry {
+        case hv
+        case rot
+
+        func forms(_ seq: [Square]) -> [[Square]] {
+            switch self {
+            case .hv:
+                return [
+                    seq, 
+                    seq.map { Square(x: $0.y, y: $0.x) }
+                ]
+            case .rot:
+                return [
+                    seq,
+                    seq.map { Square(x: -$0.y, y: $0.x) },
+                    seq.map { Square(x: $0.y, y: -$0.x) },
+                    seq.map { Square(x: -$0.x, y: -$0.y) }
+                ]
+            }
+        }
+    }
+    struct Combo {
+        let type: ComboType
+        let squares: [Square]
+        let start: Int
+    }
+    struct ComboPrototype {
+        let type: ComboType
+        let squares: [Square]
+        let starts: [Int]
+        let symmetry: Symmetry
+    }
+    static let prototypes: [ComboPrototype] = [
+        .init(
+            type: .nuke,
+            squares: [[0,0], [0,1], [0,2], [0,3], [0,4]], 
+            starts: [2],
+            symmetry: .hv
+        ), .init(
+            type: .bomb,
+            squares: [[0,0], [0,1], [0,2],
+                      [1,0],
+                      [2,0]],
+            starts: [0],
+            symmetry: .rot
+        ), .init(
+            type: .bomb,
+            squares: [[0,0],
+                      [1,0], [1,1], [1,2],
+                      [2,0]],
+            starts: [1],
+            symmetry: .rot
+        ), .init(
+            type: .colorShot,
+            squares: [[0,0], [0,1], [0,2], [0,3]], 
+            starts: [1, 2],
+            symmetry: .hv
+        ), .init(
+            type: .triple,
+            squares: [[0,0], [0,1], [0,2]], 
+            starts: [0, 1, 2],
+            symmetry: .hv
+        )
+    ]
+
+    var board: Square.GridField<Square.Grid, BlockType>
+
+    init() {
+        self.board = .init(grid: .init(square: 8), value: .empty)
+    }
+
+    var grid: Square.Grid { board.grid }
+
+    func validSwap(_ a: Square, _ b: Square) -> Delta? {
+        guard let pa = board[a], let pb = board[b], pa.mobile && pb.mobile else { return nil }
+        let d = a - b
+        guard (d.x == 0 && abs(d.y) == 1) || (d.y == 0 && abs(d.x) == 1) else { fatalError() }
+        return .swap(a, b)
+    }
+
+    func validSlide(_ src: Square, _ dest: Square) -> Delta? {
+        guard let bsrc = board[src], bsrc.mobile, case .empty = board[dest] else { return nil }
+        let d = dest - src
+        guard d.y == 1 && abs(d.x) <= 1 else { fatalError() }
+        if abs(d.x) == 1, let below = board[dest + .down] {
+            let isEmpty = if case .empty = below { true } else { false }
+            assert(!isEmpty)
+        }
+        return .slide(src, dest)
+    }
+
+    func validLine(_ origin: Square, _ axis: Axis2D) -> Delta? {
+        guard grid.contains(origin) else { return nil }
+        return .line(origin, axis)
+    }
+
+    mutating func randomize(_ rand: () -> BlockType) {
+        for pos in grid.allSquares {
+            board[pos] = rand()
+        }
+    }
+
+    mutating func stabilize(_ randCol: () -> Int) {
+        while true {
+            guard let mid = anyTriple() else { break }
+            switch board[mid] {
+            case .plain:
+                board[mid] = .plain(randCol())
+            case .colorShot(_, let axis):
+                board[mid] = .colorShot(randCol(), axis)
+            default:
+                fatalError()
+            }
+        }
+    }
+
+    func isTriple(_ p1: Square) -> Bool {
+        func isTriple(_ step: Square) -> Bool {
+            let p0 = p1 - step
+            let p2 = p1 + step
+            guard 
+                let blk0 = board[p0],
+                let blk1 = board[p1],
+                let blk2 = board[p2]
+            else { return false }
+            return blk1.match(blk0) && blk1.match(blk2)
+        }
+        return isTriple(.left) || isTriple(.down)
+    }
+
+    func anyTriple() -> Square? {
+        for p1 in grid.allSquares {
+            if isTriple(p1) {
+                return p1
+            }
+        }
+        return nil
+    }
+
+    func matchCombo(_ spot: Square) -> Combo? {
+        guard let color = board[spot]?.color else { return nil }
+        func match(_ combo: Combo, _ spot: Square) -> Combo? {
+            let offset = spot - combo.squares[combo.start]
+            for test in combo.squares {
+                guard let col = board[test + offset]?.color, col == color else { return nil }
+            }
+            return .init(
+                type: combo.type, 
+                squares: combo.squares.map { $0 + offset }, 
+                start: combo.start
+            )
+        }
+
+        for proto in GameState.prototypes {
+            for seq in proto.symmetry.forms(proto.squares) {
+                for baseIndex in proto.starts {
+                    let combo = Combo(
+                        type: proto.type,
+                        squares: seq,
+                        start: baseIndex
+                    )
+                    if let res = match(combo, spot) {
+                        return res
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func validCombos(_ all: [Combo]) -> [Combo] {
+        var result: [Combo] = []
+        let sorted = all.sorted { $0.type.rawValue < $1.type.rawValue }
+        var used: Set<Square> = []
+        for combo in sorted {
+            guard combo.squares.allSatisfy({ !used.contains($0) }) else { continue }
+            combo.squares.forEach { used.insert($0) }
+            result.append(combo)
+        }
+        return result
+    }
+
+    var allValidCombos: [Combo] {
+        validCombos(grid.allSquares.compactMap(matchCombo))
+    }
+
+    private func comboToScore(_ combo: Combo) -> Delta {
+        let spot = combo.squares[combo.start]
+        switch combo.type {
+        case .triple: 
+            return .score(combo.squares, nil)
+        case .colorShot:
+            guard let color = board[spot]?.color else { fatalError() }
+            let size = Box2(fitting: combo.squares.map(\.asFloat)).size
+            return .score(combo.squares, (spot, .colorShot(color, .init(shortAxis: size))))
+        case .bomb:
+            return .score(combo.squares, (spot, .bomb))
+        case .nuke:
+            return .score(combo.squares, (spot, .nuke))
+        }
+    }
+
+    func comboDidScore(at spot: Square) -> Bool {
+        matchCombo(spot) != nil
+    }
+
+    func comboScoreAfterSwap(_ swap: Delta) -> [Delta] {
+        guard case .swap(let a, let b) = swap else { fatalError() }
+        return [a, b].compactMap(matchCombo).map(comboToScore)
+    }
+
+    var allComboScores: [Delta] {
+        allValidCombos.map(comboToScore)
+    }
+
+    var anyComboScores: Bool {
+        grid.allSquares.contains(where: comboDidScore)
+    }
+
+    func swapDirectScoring(_ swap: Delta) -> [Delta] {
+        func nukeColor(_ color: Int) -> [Delta] {
+            [.score(
+                grid.allSquares.filter { board[$0]?.color == color }, 
+                nil
+            )]
+        }
+
+        guard case .swap(let a, let b) = swap else { fatalError() }
+        guard let tA = board[a], let tB = board[b] else { return [] }
+        switch (tA, tB) {
+        case (.plain, .colorShot(_, let axis)):
+            return [.line(a, axis)]
+        case (.colorShot(_, let axis), .plain):
+            return [.line(b, axis)]
+        case (.colorShot(_, let axis1), .colorShot):
+            return [.line(a, axis1), .line(b, axis1.opposite)]
+        case (.plain, .bomb):
+            let axis: Axis2D = a.x == b.x ? .y : .x
+            return [.line(a, axis)]
+        case (.bomb, .plain):
+            let axis: Axis2D = a.x == b.x ? .y : .x
+            return [.line(b, axis)]
+        case (.bomb, .bomb):
+            let axis: Axis2D = a.x == b.x ? .y : .x
+            return [.line(a, axis), .line(b, axis.opposite)]
+        case (.bomb, .colorShot(_, let axis)):
+            let d: Square = axis == .x ? .down : .left
+            return [validLine(b - d, axis), validLine(b, axis), validLine(b + d, axis)].compactMap(\.self)
+        case (.colorShot(_, let axis), .bomb):
+            let d: Square = axis == .x ? .down : .left
+            return [validLine(a - d, axis), validLine(a, axis), validLine(a + d, axis)].compactMap(\.self)
+        case (.nuke, .plain(let color)):
+            return nukeColor(color)
+        case (.plain(let color), .nuke):
+            return nukeColor(color)
+        default:
+            return []
+        }
+    }
+
+    func secondaryScoring(_ swap: Delta?, direct: [Delta]) -> [Delta] {
+        var processed: Set<Square> = []
+        if let swap {
+            guard case .swap(let a, let b) = swap else { fatalError() }
+            processed = [a, b]
+        }
+        var result: [Delta] = []
+        var updates = direct
+        while !updates.isEmpty {
+            let destroyed = Set(updates.flatMap(blocksErased))
+            updates = []
+            for spot in destroyed {
+                guard !processed.contains(spot), let blk = board[spot] else { continue }
+                processed.insert(spot)
+                switch blk {
+                case .colorShot(_, let axis):
+                    updates.append(.line(spot, axis))
+                default:
+                    break
+                }
+            }
+            result += updates
+        }
+        return result
+    }
+
+    func lineSquares(_ origin: Square, _ axis: Axis2D) -> [Square] {
+        switch axis {
+        case .x:
+            return (0 ..< grid.width).map { Square(x: $0, y: origin.y) }
+        case .y:
+            return (0 ..< grid.height).map { Square(x: origin.x, y: $0) }
+        }
+    }
+
+    func slotGravity() -> [Delta] {
+        var result: [Delta] = []
+        for x in 0 ..< grid.width {
+            var prev = BlockType.plain(0)
+            for y in (0 ..< grid.height).reversed() {
+                let spot = Square(x: x, y: y)
+                let current = board[spot]!
+                if case .empty = prev, current.mobile {
+                    result.append(.slide(spot, spot + .down))
+                    prev = .empty
+                } else {
+                    prev = current
+                }
+            }
+            if case .empty = prev {
+                result.append(.emit(.init(x: x, y: 0), .undefined))
+            }
+        }
+        if result.isEmpty {
+            for x in 0 ..< grid.width {
+                for y in (0 ..< grid.height).reversed() {
+                    let spot = Square(x: x, y: y)
+                    guard case .empty = board[spot] else { continue }
+                    let diag: [Square] = [spot + .up + .left, spot + .up + .right]
+                    func diagonal(_ i: Int) -> Bool {
+                        guard let slide = validSlide(diag[i], spot) else { return true }
+                        result.append(slide)
+                        return false
+                    }
+                    let j = (x + y) % 2
+                    if diagonal(j) {
+                        _ = diagonal(1 - j)
+                    }
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    func blocksErased(delta: Delta) -> [Square] {
+        func basis() -> [Square] {
+            switch delta {
+            case .swap, .slide, .emit:
+                return []
+            case .score(let squares, let optNew):
+                guard let optNew else { return squares }
+                return squares.filter { $0 != optNew.0 }
+            case .line(let origin, let axis):
+                return lineSquares(origin, axis)
+            }
+        }
+        return basis().filter { board[$0]?.mobile ?? false }
+    }
+
+    func blastDamage(delta: Delta) -> [Square] {
+        switch delta {
+        case .swap, .slide, .emit:
+            return []
+        case .score(let squares, _):
+            var region: Set<Square> = []
+            for s in squares {
+                region.insert(s + .left)
+                region.insert(s + .right)
+                region.insert(s + .up)
+                region.insert(s + .down)
+            }
+            region.subtract(squares)
+            return region.filter(grid.contains)
+        case .line(let origin, let axis):
+            return lineSquares(origin, axis)
+        }
+    }
+
+    mutating func apply(delta: Delta) {
+        for spot in blocksErased(delta: delta) {
+            board[spot] = .empty
+        }
+        switch delta {
+        case .line: // erase only
+            break
+        case .swap(let a, let b):
+            let valA = board[a]
+            board[a] = board[b]
+            board[b] = valA
+        case .score(_, let genPair):
+            if let genPair {
+                board[genPair.0] = genPair.1
+            }
+        case .slide(let a, let b):
+            board[b] = board[a]
+            board[a] = .empty
+        case .emit(let top, let type):
+            board[top] = type
+        }
+    }
+
+    mutating func apply(damage: Set<Square>) {
+        for spot in damage {
+            guard case .wall(let level) = board[spot] else { continue }
+            if level > 1 {
+                board[spot] = .wall(level - 1)
+            } else {
+                board[spot] = .empty
+            }
+        }
+    }
+}
+
+// MARK: Game Logic
+// The state of the board and alternate board evolutions
+
+class GameLogic {
+    typealias Block = GameState.BlockType
+    var state = GameState()
+    let rng = Random()
+
+    func startGame() {
+        state.randomize { .plain(randomColor()) }
+        state.stabilize(randomColor)
+    }
+
+    func randomColor() -> Int {
+        rng.integer(GameGraphics.blockColor.count)
+    }
+
+    func precomputeSwapScore(_ a: Square, _ b: Square) -> [GameState.Delta] {
+        var alt = state
+        alt.apply(delta: .swap(a, b))
+        return alt.comboScoreAfterSwap(.swap(a, b))
+    }
+
+    func allPossibleSwaps() -> [GameState.Delta] {
+        var result: [GameState.Delta] = []
+        var alt = state
+        for a in state.grid.allSquares {
+            func trySwap(b: Square) {
+                guard let swap = alt.validSwap(a, b) else { return }
+                alt.apply(delta: swap)
+                if !alt.comboScoreAfterSwap(swap).isEmpty {
+                    result.append(swap)
+                }
+                alt.apply(delta: swap)
+            }
+            trySwap(b: a + .left)
+            trySwap(b: a + .down)
+        }
+        return result
+    }
+
+    func anyPossibleSwap() -> Bool {
+        var alt = state
+        for a in state.grid.allSquares {
+            func trySwap(b: Square) -> Bool {
+                guard let swap = alt.validSwap(a, b) else { return false }
+                alt.apply(delta: swap)
+                if !alt.comboScoreAfterSwap(swap).isEmpty {
+                    return true
+                }
+                alt.apply(delta: swap)
+                return false
+            }
+            if trySwap(b: a + .left) || trySwap(b: a + .down) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func cascade() -> [GameState.Delta] {
+        randomizeEmitColors(events: state.slotGravity())
+    }
+
+    func multiCascade() -> [GameState.Delta] {
+        var result: [GameState.Delta] = []
+        var alt = state
+        while true {
+            let stage = alt.slotGravity()
+            result.append(contentsOf: stage)
+            guard let last = stage.last, case .slide = last else { break }
+            stage.forEach { alt.apply(delta: $0) }
+        }
+        return randomizeEmitColors(events: result)
+    }
+
+    private func randomizeEmitColors(events: [GameState.Delta]) -> [GameState.Delta] {
+        return events.map { event in
+            guard case .emit(let spot, _) = event else { return event }
+            return .emit(spot, .plain(randomColor()))
+        }
+    }
+
+    func apply(deltas: [GameState.Delta]) {
+        var damage: Set<Square> = []
+        for delta in deltas {
+            state.apply(delta: delta)
+            damage.formUnion(state.blastDamage(delta: delta))
+        }
+        state.apply(damage: damage)
+    }
+}

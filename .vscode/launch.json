@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:BlockChains}",
+            "name": "Debug BlockChains",
+            "target": "BlockChains",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug BlockChains"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:BlockChains}",
+            "name": "Release BlockChains",
+            "target": "BlockChains",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release BlockChains"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:BlockChains}",
+            "name": "Debug testSwift",
+            "target": "testSwift",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug testSwift"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:BlockChains}",
+            "name": "Release testSwift",
+            "target": "testSwift",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release testSwift"
+        }
+    ]
+}
