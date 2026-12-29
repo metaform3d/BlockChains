@@ -9,8 +9,6 @@ class GameWindow {
     var downPos: GameVec?
     /// Where the pointer is, or nil when it is outside the window
     var mousePos: GameVec?
-    /// The key being held, to ignore its repeats
-    var heldKey: Key?
 
     var grid: Square.Grid { game.state.grid }
 
@@ -235,13 +233,12 @@ class GameWindow {
         default:
             if let (x, y) = event.position { mousePos = .init(Float(x), Float(y)) }
         }
-        let key = keyPressed(event)
 
         guard animation == nil else {
             downPos = nil
             return
         }
-        if let key { keyDown(key) }
+        if case .keyDown(let key, isRepeat: false) = event { keyDown(key) }
 
         switch event {
         case .pointerDown:
@@ -251,21 +248,6 @@ class GameWindow {
             swipe(from: down, to: up)
         default:
             break
-        }
-    }
-
-    /// The key this event presses, if any. Repeats of a held key don't count.
-    private func keyPressed(_ event: InputEvent) -> Key? {
-        switch event {
-        case .keyDown(let key):
-            guard key != heldKey else { return nil }
-            heldKey = key
-            return key
-        case .keyUp, .focusLost:
-            heldKey = nil
-            return nil
-        default:
-            return nil
         }
     }
 
