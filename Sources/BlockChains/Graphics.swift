@@ -318,7 +318,7 @@ class WallDamager: BlockAnimation {
 
     /// How fast the dust speeds up downwards, in game units
     static let gravity: Float = 50
-    static let particlesPerWall = 16
+    static let particlesPerWall: Float = 16
 
     let game: GameLogic
     let spots: Set<Square>
@@ -347,7 +347,7 @@ class WallDamager: BlockAnimation {
         let rng = game.rng
         for spot in levels.keys {
             let center = (spot.asFloat + GameVec(0.5, 0.5)) * Float(GameGraphics.cellSize) + GameGraphics.margin
-            for _ in 0 ..< WallDamager.particlesPerWall {
+            for _ in 0 ..< rng.poisson(lambda: WallDamager.particlesPerWall) {
                 let offset = GameVec(rng.range(-14, 14), rng.range(-14, 14))
                 particles.append(.init(
                     origin: center + offset,

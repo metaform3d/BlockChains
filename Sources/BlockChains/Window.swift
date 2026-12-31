@@ -17,7 +17,7 @@ enum Times {
     /// A damaged wall fading to its new graphic
     static let fadeWall: Float = 0.35
     /// The longest that the dust from a damaged wall lasts
-    static let wallDust: Float = 0.6
+    static let wallDust: Float = 0.8
     /// Before what the first blocks set off starts
     static let secondaryDelay: Float = 0.2
     /// Showing a possible swap: the block moving out, and back again
