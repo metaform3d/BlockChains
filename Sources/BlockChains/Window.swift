@@ -57,7 +57,8 @@ class GameWindow: Layer, SharedDrawing {
             } else {
                 animation = nil
                 guard !game.anyPossibleSwap() else { return }
-                game.startGame()
+                // a new board only if solids leave no room for any swap
+                if !game.recolor() { game.startGame() }
             }
         }
     }

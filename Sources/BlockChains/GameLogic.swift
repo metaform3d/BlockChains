@@ -350,6 +350,53 @@ struct GameState {
         return result
     }
 
+    /// Squares that make a swap possible when `same` have one color: swapping `spot` with one
+    /// of them lines all three up
+    struct SwapSetup {
+        let spot: Square
+        let same: [Square]
+        /// Those of the squares that are walls, to be destroyed first
+        let walls: [Square]
+    }
+
+    /// The ways to make a swap possible by coloring blocks, filling empty squares and destroying
+    /// walls. Only the best: those with the fewest walls, and of these the ones with the lowest.
+    func bestSwapSetups() -> [SwapSetup] {
+        func isWall(_ spot: Square) -> Bool {
+            if case .wall = board[spot] { true } else { false }
+        }
+        func canColor(_ spot: Square) -> Bool {
+            switch board[spot] {
+            case .plain, .colorShot, .empty, .wall: true
+            case .bomb, .nuke, .solid, .undefined, nil: false
+            }
+        }
+        var best: [SwapSetup] = []
+        var bestCost = (Int.max, 0)
+        for start in grid.allSquares {
+            for step: Square in [.right, .down] {
+                let line = [start, start + step, start + step + step]
+                for spot in line where canColor(spot) || board[spot]?.mobile == true {
+                    let others = line.filter { $0 != spot }
+                    guard others.allSatisfy(canColor) else { continue }
+                    for dir: Square in [.left, .right, .up, .down] {
+                        let from = spot + dir
+                        guard !line.contains(from), canColor(from) else { continue }
+                        let same = others + [from]
+                        let walls = (same + [spot]).filter(isWall)
+                        let cost = (walls.count, -walls.reduce(0) { $0 + $1.y })
+                        if cost < bestCost {
+                            best = []
+                            bestCost = cost
+                        }
+                        if cost == bestCost { best.append(.init(spot: spot, same: same, walls: walls)) }
+                    }
+                }
+            }
+        }
+        return best
+    }
+
     func lineSquares(_ origin: Square, _ axis: Axis2D) -> [Square] {
         switch axis {
         case .x:
@@ -519,6 +566,43 @@ class GameLogic {
         state.stabilize(randomColor)
     }
 
+    /// Make swaps possible on the same board: give the blocks new colors and fill the empty
+    /// squares, destroying walls only if that isn't enough. Nothing scores until a swap is made.
+    /// False, with nothing changed, if there is no way to do it.
+    func recolor() -> Bool {
+        let setups = state.bestSwapSetups()
+        guard !setups.isEmpty else { return false }
+        let setup = setups[rng.integer(setups.count)]
+        for wall in setup.walls { state.board[wall] = .empty }
+
+        let swapColor = randomColor()
+        var colors: [Square: Int] = [:]
+        for spot in setup.same { colors[spot] = swapColor }
+        for spot in state.grid.allSquares {
+            let axis: Axis2D?
+            switch state.board[spot]! {
+            case .plain, .empty: axis = nil
+            case .colorShot(_, let shotAxis): axis = shotAxis
+            default: continue
+            }
+            if colors[spot] == nil {
+                // any color but those that would complete a line of three. There is always one left:
+                // the lines end in the block to the left, the one above, or the swap's color
+                var allowed = Set(GameGraphics.blockColor.indices)
+                for step: Square in [.right, .down] {
+                    for (a, b) in [(spot - step - step, spot - step), (spot - step, spot + step),
+                                   (spot + step, spot + step + step)] {
+                        if let color = colors[a], color == colors[b] { allowed.remove(color) }
+                    }
+                }
+                let choices = allowed.sorted()
+                colors[spot] = choices[rng.integer(choices.count)]
+            }
+            state.board[spot] = axis.map { .colorShot(colors[spot]!, $0) } ?? .plain(colors[spot]!)
+        }
+        return true
+    }
+
     func randomColor() -> Int {
         rng.integer(GameGraphics.blockColor.count)
     }
@@ -535,8 +619,9 @@ class GameLogic {
         for a in state.grid.allSquares {
             func trySwap(b: Square) {
                 guard let swap = alt.validSwap(a, b) else { return }
+                let direct = !alt.swapDirectScoring(swap).isEmpty
                 alt.apply(delta: swap)
-                if !alt.comboScoreAfterSwap(swap).isEmpty {
+                if direct || !alt.comboScoreAfterSwap(swap).isEmpty {
                     result.append(swap)
                 }
                 alt.apply(delta: swap)
@@ -552,6 +637,7 @@ class GameLogic {
         for a in state.grid.allSquares {
             func trySwap(b: Square) -> Bool {
                 guard let swap = alt.validSwap(a, b) else { return false }
+                if !alt.swapDirectScoring(swap).isEmpty { return true }
                 alt.apply(delta: swap)
                 if !alt.comboScoreAfterSwap(swap).isEmpty {
                     return true
