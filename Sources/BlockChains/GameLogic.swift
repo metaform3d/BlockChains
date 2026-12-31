@@ -10,6 +10,8 @@ struct GameState {
     enum BlockType {
         case empty
         case wall(Int)
+        /// An obstacle that never moves and can't be destroyed
+        case solid
         case plain(Int)
         case colorShot(Int, Axis2D)
         case bomb
@@ -27,7 +29,7 @@ struct GameState {
         var mobile: Bool {
             switch self {
             case .plain, .colorShot, .bomb, .nuke: true
-            case .empty, .wall, .undefined: false
+            case .empty, .wall, .solid, .undefined: false
             }
         }
 
@@ -150,10 +152,6 @@ struct GameState {
         guard let bsrc = board[src], bsrc.mobile, case .empty = board[dest] else { return nil }
         let d = dest - src
         guard d.y == 1 && abs(d.x) <= 1 else { fatalError() }
-        if abs(d.x) == 1, let below = board[dest + .down] {
-            let isEmpty = if case .empty = below { true } else { false }
-            assert(!isEmpty)
-        }
         return .slide(src, dest)
     }
 
@@ -361,12 +359,39 @@ struct GameState {
         }
     }
 
+    /// The squares where new blocks appear: the top row, and those under a solid that blocks
+    /// from elsewhere can't get to, either straight down or sideways.
+    func emitters() -> Set<Square> {
+        var result: Set<Square> = []
+        /// Squares that blocks can get to, given what is in the way now
+        var reachable: Set<Square> = []
+        for y in 0 ..< grid.height {
+            for x in 0 ..< grid.width {
+                let spot = Square(x: x, y: y)
+                switch board[spot]! {
+                case .wall, .solid: continue
+                default: break
+                }
+                let above = spot + .up
+                if ![above, above + .left, above + .right].contains(where: reachable.contains) {
+                    if y > 0 {
+                        guard case .solid = board[above] else { continue }
+                    }
+                    result.insert(spot)
+                }
+                reachable.insert(spot)
+            }
+        }
+        return result
+    }
+
     /// One step of falling: moves that all happen at the same time, in an order they can be
     /// applied in. A block falls straight down whenever it can. It slides sideways only when
     /// it can't fall, into a hole that nothing will fall into from above.
     func slotGravity() -> [Delta] {
         var result: [Delta] = []
         var next = self
+        let emitters = emitters()
         /// Blocks that moved in this step, which can't move again
         var arrived: Set<Square> = []
 
@@ -382,10 +407,11 @@ struct GameState {
         }
         /// Whether a block, old or new, will come straight down to `spot`
         func isSupplied(_ spot: Square) -> Bool {
-            var above = spot + .up
-            while grid.contains(above) {
-                if !isEmpty(above) { return next.board[above]!.mobile }
-                above = above + .up
+            var hole = spot
+            while !emitters.contains(hole) {
+                hole = hole + .up
+                guard let block = next.board[hole] else { return false }
+                if !isEmpty(hole) { return block.mobile }
             }
             return true
         }
@@ -397,7 +423,7 @@ struct GameState {
                 _ = slide(from: spot + .up, to: spot)
             }
             // the blocks still in the row above have something under them
-            for spot in row where isEmpty(spot) && !isEmpty(spot + .down) && !isSupplied(spot) {
+            for spot in row where isEmpty(spot) && !isSupplied(spot) {
                 let diag: [Square] = [spot + .up + .left, spot + .up + .right]
                 let j = (spot.x + y) % 2
                 if !slide(from: diag[j], to: spot) {
@@ -405,8 +431,8 @@ struct GameState {
                 }
             }
         }
-        for x in 0 ..< grid.width where isEmpty(Square(x: x, y: 0)) {
-            result.append(.emit(Square(x: x, y: 0), .undefined))
+        for spot in grid.allSquares where emitters.contains(spot) && isEmpty(spot) {
+            result.append(.emit(spot, .undefined))
         }
         return result
     }

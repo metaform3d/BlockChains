@@ -222,6 +222,7 @@ class GameWindow: Layer, SharedDrawing {
 
     func draw(_ target: SharedDrawContext) {
         graphics.context = target.canvas
+        graphics.drawSolids()
         for spot in grid.allSquares {
             guard let base = graphics.blockInfo(spot) else { continue }
             let block = base.with(animModifyBlock(spot))
@@ -288,6 +289,8 @@ class GameWindow: Layer, SharedDrawing {
             insertBlock(.wall(2))
         case .digit(3):
             insertBlock(.wall(3))
+        case .letter("S"):
+            insertBlock(.solid)
         case .letter("Z"):
             for s in grid.allSquares {
                 let b = (s.x + s.y) % 2

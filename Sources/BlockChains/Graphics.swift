@@ -94,6 +94,8 @@ class GameGraphics {
         switch block {
         case .empty, .undefined:
             return nil
+        case .solid:
+            return nil // drawn by drawSolids
         case .plain(let color):
            return .init(.plain, color: color, position: pos)
         case .colorShot(let color, let axis):
@@ -142,6 +144,26 @@ class GameGraphics {
             // the outline lies inside the shape
             context?.fill(wallPath(at: pos, inset: 0), color: .white)
             context?.fill(wallPath(at: pos, inset: wide), color: .black)
+        }
+    }
+
+    /// Draw the outlines of the areas of solid blocks: lines between them and any other squares
+    @MainActor func drawSolids() {
+        func isSolid(_ spot: Square) -> Bool {
+            if case .solid = game.state.board[spot] { true } else { false }
+        }
+        let line = 2.0
+        let half = Double(GameGraphics.cellSize) / 2
+        let length = 2 * half + line // so that lines meet at the corners
+        for spot in game.state.grid.allSquares where isSolid(spot) {
+            let pos = center(spot)
+            let x = Double(pos.x), y = Double(pos.y)
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let other = Square(x: spot.x + dx, y: spot.y + dy)
+                guard game.state.grid.contains(other), !isSolid(other) else { continue }
+                fillRect(x: x + Double(dx) * half, y: y + Double(dy) * half,
+                         width: dx == 0 ? length : line, height: dy == 0 ? length : line, color: .white)
+            }
         }
     }
 
