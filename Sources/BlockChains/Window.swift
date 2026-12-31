@@ -163,41 +163,20 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func animateMultiCascade() -> any Animated? {
-        var events = game.multiCascade()
-        guard !events.isEmpty else { return nil }
-//        print("cascade: \(events)")
-        var serial: [any Animated] = []
-        while !events.isEmpty {
-            var destinations: Set<Square> = []
-            var stage: [GameState.Delta] = []
-            var anim: [any Animated] = []
-            while let next = events.first {
-                var current = false
-                switch next {
-                case .slide(let src, let dst):
-                    if !destinations.contains(src) {
-                        current = true
-                        assert(!destinations.contains(dst))
-                        anim.append(animateBlock(src, sq0: src, sq1: dst))
-                        destinations.insert(dst)
-                    }
-                case .emit(let spot, _):
-                    destinations.insert(spot)
-                    current = true
-                default:
-                    fatalError()
-                }
-                guard current else { break }
-                events.removeFirst()
-                stage.append(next)
+        let stages = game.multiCascade()
+        guard !stages.isEmpty else { return nil }
+        return AnimationGang(.serial, stages.flatMap { stage -> [any Animated] in
+            let slides = stage.compactMap { event -> (any Animated)? in
+                guard case .slide(let src, let dst) = event else { return nil }
+                return animateBlock(src, sq0: src, sq1: dst)
             }
-//            print("  stage: \(stage)")
-            serial.append(AnimationGang(.parallel, anim))
-            serial.append(AnimationEvent { 
-                self.game.apply(deltas: stage)
-            })
-        }
-        return AnimationGang(.serial, serial)
+            return [
+                AnimationGang(.parallel, slides),
+                AnimationEvent {
+                    self.game.apply(deltas: stage)
+                }
+            ]
+        })
     }
 
     func animatePossibleSwaps() -> any Animated? {

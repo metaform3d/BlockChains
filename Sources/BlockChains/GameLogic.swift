@@ -361,42 +361,52 @@ struct GameState {
         }
     }
 
+    /// One step of falling: moves that all happen at the same time, in an order they can be
+    /// applied in. A block falls straight down whenever it can. It slides sideways only when
+    /// it can't fall, into a hole that nothing will fall into from above.
     func slotGravity() -> [Delta] {
         var result: [Delta] = []
-        for x in 0 ..< grid.width {
-            var prev = BlockType.plain(0)
-            for y in (0 ..< grid.height).reversed() {
-                let spot = Square(x: x, y: y)
-                let current = board[spot]!
-                if case .empty = prev, current.mobile {
-                    result.append(.slide(spot, spot + .down))
-                    prev = .empty
-                } else {
-                    prev = current
-                }
+        var next = self
+        /// Blocks that moved in this step, which can't move again
+        var arrived: Set<Square> = []
+
+        func isEmpty(_ spot: Square) -> Bool {
+            if case .empty = next.board[spot] { true } else { false }
+        }
+        func slide(from src: Square, to dest: Square) -> Bool {
+            guard !arrived.contains(src), let slide = next.validSlide(src, dest) else { return false }
+            next.apply(delta: slide)
+            arrived.insert(dest)
+            result.append(slide)
+            return true
+        }
+        /// Whether a block, old or new, will come straight down to `spot`
+        func isSupplied(_ spot: Square) -> Bool {
+            var above = spot + .up
+            while grid.contains(above) {
+                if !isEmpty(above) { return next.board[above]!.mobile }
+                above = above + .up
             }
-            if case .empty = prev {
-                result.append(.emit(.init(x: x, y: 0), .undefined))
+            return true
+        }
+
+        // from the bottom up, so that blocks follow those below them in the same step
+        for y in (1 ..< grid.height).reversed() {
+            let row = (0 ..< grid.width).map { Square(x: $0, y: y) }
+            for spot in row where isEmpty(spot) {
+                _ = slide(from: spot + .up, to: spot)
+            }
+            // the blocks still in the row above have something under them
+            for spot in row where isEmpty(spot) && !isEmpty(spot + .down) && !isSupplied(spot) {
+                let diag: [Square] = [spot + .up + .left, spot + .up + .right]
+                let j = (spot.x + y) % 2
+                if !slide(from: diag[j], to: spot) {
+                    _ = slide(from: diag[1 - j], to: spot)
+                }
             }
         }
-        if result.isEmpty {
-            for x in 0 ..< grid.width {
-                for y in (0 ..< grid.height).reversed() {
-                    let spot = Square(x: x, y: y)
-                    guard case .empty = board[spot] else { continue }
-                    let diag: [Square] = [spot + .up + .left, spot + .up + .right]
-                    func diagonal(_ i: Int) -> Bool {
-                        guard let slide = validSlide(diag[i], spot) else { return true }
-                        result.append(slide)
-                        return false
-                    }
-                    let j = (x + y) % 2
-                    if diagonal(j) {
-                        _ = diagonal(1 - j)
-                    }
-                    break
-                }
-            }
+        for x in 0 ..< grid.width where isEmpty(Square(x: x, y: 0)) {
+            result.append(.emit(Square(x: x, y: 0), .undefined))
         }
         return result
     }
@@ -534,16 +544,18 @@ class GameLogic {
         randomizeEmitColors(events: state.slotGravity())
     }
 
-    func multiCascade() -> [GameState.Delta] {
-        var result: [GameState.Delta] = []
+    /// Everything that falls until the board is settled, in steps: the moves of a step happen
+    /// at the same time.
+    func multiCascade() -> [[GameState.Delta]] {
+        var steps: [[GameState.Delta]] = []
         var alt = state
         while true {
-            let stage = alt.slotGravity()
-            result.append(contentsOf: stage)
-            guard let last = stage.last, case .slide = last else { break }
-            stage.forEach { alt.apply(delta: $0) }
+            // the new blocks need their colors now, since they may fall further
+            let step = randomizeEmitColors(events: alt.slotGravity())
+            guard !step.isEmpty else { return steps }
+            step.forEach { alt.apply(delta: $0) }
+            steps.append(step)
         }
-        return randomizeEmitColors(events: result)
     }
 
     private func randomizeEmitColors(events: [GameState.Delta]) -> [GameState.Delta] {
