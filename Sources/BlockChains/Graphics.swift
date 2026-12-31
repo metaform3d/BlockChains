@@ -101,16 +101,20 @@ class GameGraphics {
         case .colorShot(let color, let axis):
            return .init(axis == .x ? .shotH : .shotV, color: color, position: pos)
         case .wall(let level):
-            return switch level {
-            case 1: .init(.wall1, position: pos)
-            case 2: .init(.wall2, position: pos)
-            case 3: .init(.wall3, position: pos)
-            default: fatalError()
-            }
+            return .init(GameGraphics.wallImage(level), position: pos)
         case .bomb:
             return .init(.bomb, position: pos)
         case .nuke:
             return .init(.nuke, position: pos)
+        }
+    }
+
+    static func wallImage(_ level: Int) -> BlockImage {
+        switch level {
+        case 1: .wall1
+        case 2: .wall2
+        case 3: .wall3
+        default: fatalError()
         }
     }
 
@@ -142,8 +146,7 @@ class GameGraphics {
                 default: fatalError()
             }
             // the outline lies inside the shape
-            context?.fill(wallPath(at: pos, inset: 0), color: .white)
-            context?.fill(wallPath(at: pos, inset: wide), color: .black)
+            context?.stroke(wallPath(at: pos, inset: wide / 2), color: info.fadeColor(.white), lineWidth: Double(wide))
         }
     }
 
@@ -168,7 +171,7 @@ class GameGraphics {
     }
 
     /// Fill a rectangle given its center
-    @MainActor private func fillRect(x: Double, y: Double, width: Double, height: Double, color: Color) {
+    @MainActor func fillRect(x: Double, y: Double, width: Double, height: Double, color: Color) {
         context?.fillRect(x: x - width / 2, y: y - height / 2, width: width, height: height, color: color)
     }
 
@@ -301,6 +304,77 @@ class BlockFader: BlockAnimation {
 
     func update(dt: Float) { val.update(dt: dt) }
     var remainder: Float? { val.remainder }
+}
+
+/// Takes a level off walls: the old graphic fades to the new one, with a puff of dust
+class WallDamager: BlockAnimation {
+    struct Particle {
+        let origin: GameVec
+        let velocity: GameVec
+        let size: Float
+        /// How long it lasts
+        let life: Float
+    }
+
+    /// How fast the dust speeds up downwards, in game units
+    static let gravity: Float = 50
+    static let particlesPerWall = 16
+
+    let game: GameLogic
+    let spots: Set<Square>
+    let val: AnimationInterval
+    /// The levels the walls had, once it has started
+    private var oldLevels: [Square: Int]?
+    private var particles: [Particle] = []
+
+    init(_ game: GameLogic, _ spots: Set<Square>) {
+        self.game = game
+        self.spots = spots
+        self.val = .init(total: max(Times.fadeWall, Times.wallDust))
+    }
+
+    func update(dt: Float) {
+        if oldLevels == nil { start() }
+        val.update(dt: dt)
+    }
+
+    var remainder: Float? { val.remainder }
+
+    /// The board gets the new walls now, and the old ones fade out on top of them
+    private func start() {
+        let levels = game.damageWalls(spots)
+        oldLevels = levels
+        let rng = game.rng
+        for spot in levels.keys {
+            let center = (spot.asFloat + GameVec(0.5, 0.5)) * Float(GameGraphics.cellSize) + GameGraphics.margin
+            for _ in 0 ..< WallDamager.particlesPerWall {
+                let offset = GameVec(rng.range(-14, 14), rng.range(-14, 14))
+                particles.append(.init(
+                    origin: center + offset,
+                    velocity: 1.2 * offset + GameVec(rng.range(-8, 8), rng.range(-8, 8)),
+                    size: rng.range(1.5, 3.5),
+                    life: rng.range(0.5, 1) * Times.wallDust
+                ))
+            }
+        }
+    }
+
+    @MainActor func draw(_ graphics: GameGraphics) {
+        let time = val.fraction * val.total
+        // the new graphic lies within the old one, so fading only the old one is a cross-fade
+        let opacity = 1 - time / Times.fadeWall
+        if opacity > 0 {
+            for (spot, level) in oldLevels ?? [:] {
+                graphics.draw(.init(GameGraphics.wallImage(level), opacity: min(1, opacity), position: graphics.center(spot)))
+            }
+        }
+        for particle in particles where time < particle.life {
+            let pos = particle.origin + time * particle.velocity + GameVec(0, 0.5 * WallDamager.gravity * time * time)
+            let color = ColorF.white.with(alpha: 0.8 * (1 - time / particle.life))
+            graphics.fillRect(x: Double(pos.x), y: Double(pos.y), width: Double(particle.size),
+                              height: Double(particle.size), color: Color(color))
+        }
+    }
 }
 
 class LineSmasher: BlockAnimation {

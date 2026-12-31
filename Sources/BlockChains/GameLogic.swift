@@ -677,12 +677,28 @@ class GameLogic {
         }
     }
 
+    /// Everything but the damage to walls, which has its own timing: see `damageWalls`
     func apply(deltas: [GameState.Delta]) {
-        var damage: Set<Square> = []
         for delta in deltas {
             state.apply(delta: delta)
-            damage.formUnion(state.blastDamage(delta: delta))
         }
-        state.apply(damage: damage)
+    }
+
+    /// The squares where `deltas`, happening together, damage walls: one level each
+    func wallsDamaged(by deltas: [GameState.Delta]) -> Set<Square> {
+        Set(deltas.flatMap(state.blastDamage)).filter { wallLevel($0) != nil }
+    }
+
+    /// Take a level off the walls at `spots`. Returns the levels they had.
+    func damageWalls(_ spots: Set<Square>) -> [Square: Int] {
+        var levels: [Square: Int] = [:]
+        for spot in spots { levels[spot] = wallLevel(spot) }
+        state.apply(damage: spots)
+        return levels
+    }
+
+    private func wallLevel(_ spot: Square) -> Int? {
+        guard case .wall(let level) = state.board[spot] else { return nil }
+        return level
     }
 }

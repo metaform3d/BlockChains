@@ -5,13 +5,19 @@ import Observation
 /// How long animations take, in seconds
 enum Times {
     /// A block moving to the next square
-    static let slideBlock: Float = 1.33
+    static let slideBlock: Float = 0.33
     /// Each block fading out when it is destroyed
-    static let fadeBlock: Float = 1.2
+    static let fadeBlock: Float = 0.5
     /// How much later the fade starts for each cell to the right and down
     static let fadeWaveDelay = GameVec(0.05, 0.02)
     /// The flash along a line that is destroyed
     static let smashLine: Float = 0.8
+    /// After an effect starts, before the walls it damages do
+    static let wallDelay: Float = 0.15
+    /// A damaged wall fading to its new graphic
+    static let fadeWall: Float = 0.35
+    /// The longest that the dust from a damaged wall lasts
+    static let wallDust: Float = 0.6
     /// Before what the first blocks set off starts
     static let secondaryDelay: Float = 0.2
     /// Showing a possible swap: the block moving out, and back again
@@ -153,6 +159,13 @@ class GameWindow: Layer, SharedDrawing {
             anim.append(BlockFader(fade, time: Times.fadeBlock))
         }
         guard !anim.isEmpty else { return nil }
+        let walls = game.wallsDamaged(by: events)
+        if !walls.isEmpty {
+            anim.append(AnimationGang(.serial, [
+                AnimationInterval(total: Times.wallDelay),
+                WallDamager(game, walls)
+            ]))
+        }
         return AnimationGang(.serial, [
             AnimationGang(.parallel, anim),
             AnimationEvent { 
