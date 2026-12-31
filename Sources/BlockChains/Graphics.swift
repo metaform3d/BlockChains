@@ -277,9 +277,6 @@ class BlockInterpolate: BlockAnimation {
 
 /// Fades blocks out in a wave, mostly from left to right but also from top to bottom
 class BlockFader: BlockAnimation {
-    /// How much later the fade starts for each cell to the right and down, in seconds
-    static let waveDelay = GameVec(0.05, 0.02)
-
     /// When each block starts to fade; the first starts at zero
     let starts: [Square: Float]
     /// How long each block takes to fade
@@ -287,7 +284,7 @@ class BlockFader: BlockAnimation {
     let val: AnimationInterval
 
     init(_ locs: [Square], time: Float) {
-        let delays = locs.map { dot($0.asFloat, BlockFader.waveDelay) }
+        let delays = locs.map { dot($0.asFloat, Times.fadeWaveDelay) }
         let first = delays.min() ?? 0
         let last = delays.max() ?? 0
         // the same block can be in more than one combo

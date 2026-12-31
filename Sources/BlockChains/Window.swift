@@ -2,7 +2,24 @@ import LCommon
 import Jynx
 import Observation
 
-/// The board, as big as fits in the middle of the window, up to the maximum zoom.
+/// How long animations take, in seconds
+enum Times {
+    /// A block moving to the next square
+    static let slideBlock: Float = 1.33
+    /// Each block fading out when it is destroyed
+    static let fadeBlock: Float = 1.2
+    /// How much later the fade starts for each cell to the right and down
+    static let fadeWaveDelay = GameVec(0.05, 0.02)
+    /// The flash along a line that is destroyed
+    static let smashLine: Float = 0.8
+    /// Before what the first blocks set off starts
+    static let secondaryDelay: Float = 0.2
+    /// Showing a possible swap: the block moving out, and back again
+    static let hintOut: Float = 0.5
+    static let hintBack: Float = 0.3
+}
+
+/// The board, as big as fits in the middle of the window above the controls, up to the maximum zoom.
 @Observable
 final class BoardPlacement: LayerPlacement {
     private let context: AppContext
@@ -14,6 +31,8 @@ final class BoardPlacement: LayerPlacement {
     }
 
     func place(in parent: Rect) -> LayerGeometry {
+        var parent = parent
+        parent.height = max(parent.height - Controls.height * context.displayScale, 1)
         let width = Double(board.x), height = Double(board.y)
         let unitsPerPixel = max(width / parent.width, height / parent.height,
                                 1 / (GameGraphics.maxZoom * context.displayScale))
@@ -34,6 +53,7 @@ class GameWindow: Layer, SharedDrawing {
     var downPos: GameVec?
     /// Where the pointer is, or nil when it is outside the board
     var mousePos: GameVec?
+    let slowMotion = SlowMotion()
 
     var grid: Square.Grid { game.state.grid }
 
@@ -45,7 +65,7 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func update(_ time: FrameTime) {
-        let dt = Float(time.step)
+        let dt = Float(time.step / slowMotion.dilation)
         graphics.update(dt: dt)
         guard let root = animation else { return }
         root.update(dt: dt)
@@ -102,7 +122,7 @@ class GameWindow: Layer, SharedDrawing {
                 return AnimationGang(.parallel, [
                     directScore,
                     AnimationGang(.serial, [
-                        AnimationInterval(total: 0.2),
+                        AnimationInterval(total: Times.secondaryDelay),
                         laterScore
                     ])
                 ])
@@ -122,7 +142,7 @@ class GameWindow: Layer, SharedDrawing {
             fade.append(contentsOf: game.state.blocksErased(delta: event))
             switch event {
             case .line(let origin, let axis):
-                anim.append(LineSmasher(graphics, origin, axis: axis, time: 0.8))
+                anim.append(LineSmasher(graphics, origin, axis: axis, time: Times.smashLine))
             case .score:
                 break
             default:
@@ -130,31 +150,9 @@ class GameWindow: Layer, SharedDrawing {
             }
         }
         if !fade.isEmpty {
-            anim.append(BlockFader(fade, time: 1.2))
+            anim.append(BlockFader(fade, time: Times.fadeBlock))
         }
         guard !anim.isEmpty else { return nil }
-        return AnimationGang(.serial, [
-            AnimationGang(.parallel, anim),
-            AnimationEvent { 
-                self.game.apply(deltas: events)
-            }
-        ])
-    }
-
-    func animateCascade() -> any Animated? {
-        let events = game.cascade()
-        guard !events.isEmpty else { return nil }
-        var anim: [any Animated] = []
-        for event in events {
-            switch event {
-            case .slide(let src, let dest):
-                anim.append(animateBlock(src, sq0: src, sq1: dest))
-            case .emit:
-                break
-            default:
-                fatalError()
-            }
-        }
         return AnimationGang(.serial, [
             AnimationGang(.parallel, anim),
             AnimationEvent { 
@@ -189,8 +187,8 @@ class GameWindow: Layer, SharedDrawing {
                 let vB = graphics.center(b)
                 let pp = 0.2 * (vB - vA) + vA
                 return AnimationGang(.serial, [
-                    BlockInterpolate(spot: a, time: 0.5, from: vA, to: pp, curve: .easeOutBounce),
-                    BlockInterpolate(spot: a, time: 0.3, from: pp, to: vA)
+                    BlockInterpolate(spot: a, time: Times.hintOut, from: vA, to: pp, curve: .easeOutBounce),
+                    BlockInterpolate(spot: a, time: Times.hintBack, from: pp, to: vA)
                 ])
             }
             anim.append(AnimationGang(.parallel, [
@@ -202,7 +200,7 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func animateBlock(_ spot: Square, sq0: Square, sq1: Square) -> BlockInterpolate {
-        .init(spot: spot, time: 1.33, from: graphics.center(sq0), to: graphics.center(sq1))
+        .init(spot: spot, time: Times.slideBlock, from: graphics.center(sq0), to: graphics.center(sq1))
     }
 
     func animModifyBlock(_ spot: Square) -> GameGraphics.BlockInfo? {

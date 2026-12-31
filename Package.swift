@@ -14,6 +14,7 @@ let package = Package(
             dependencies: [
                 .product(name: "LCommon", package: "LCommon"),
                 .product(name: "Jynx", package: "Jynx"),
+                .product(name: "JynxUI", package: "Jynx"),
             ],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
