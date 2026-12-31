@@ -15,6 +15,8 @@ class GameGraphics {
     static let margin = GameVec(12, 12)
     static let cellSize = 32
     static let blockWidth = 22
+    /// The most the board is enlarged to fit the window, in points per game unit
+    static let maxZoom = 3.0
 
     enum BlockImage {
         case none
@@ -171,6 +173,11 @@ class GameGraphics {
         }
     }
     
+    /// The whole board, with the margin on every side
+    var boardSize: GameVec {
+        (game.state.grid.size * GameGraphics.cellSize).asFloat + 2 * GameGraphics.margin
+    }
+
     func center(_ spot: Square) -> GameVec {
         let cell = cell(spot)
         return cell.position + 0.5 * cell.size
@@ -183,6 +190,8 @@ class GameGraphics {
     
     func cell(_ pos: GameVec) -> Square? {
         let rel = pos - GameGraphics.margin
+        // Int() rounds towards zero, which would put positions just outside in the first row or column
+        guard rel.x >= 0, rel.y >= 0 else { return nil }
         let spot = Square(x: Int(rel.x) / GameGraphics.cellSize, y: Int(rel.y) / GameGraphics.cellSize)
         return game.state.grid.contains(spot) ? spot : nil
     }

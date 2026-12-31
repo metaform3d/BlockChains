@@ -1,24 +1,51 @@
 import LCommon
 import Jynx
+import Observation
 
+/// The board, as big as fits in the middle of the window, up to the maximum zoom.
+@Observable
+final class BoardPlacement: LayerPlacement {
+    private let context: AppContext
+    private let board: GameVec
+
+    init(context: AppContext, board: GameVec) {
+        self.context = context
+        self.board = board
+    }
+
+    func place(in parent: Rect) -> LayerGeometry {
+        let width = Double(board.x), height = Double(board.y)
+        let unitsPerPixel = max(width / parent.width, height / parent.height,
+                                1 / (GameGraphics.maxZoom * context.displayScale))
+        return AnchoredPlacement(size: .fixed(width: width / unitsPerPixel, height: height / unitsPerPixel),
+                                 pin: .middleCenter, scale: unitsPerPixel).place(in: parent)
+    }
+}
+
+/// The game on screen: a layer covering the board, with game units as its coordinates.
 @MainActor
-class GameWindow {
+class GameWindow: Layer, SharedDrawing {
+    let placement: any LayerPlacement
+    let acceptsFocus = true
+
     let game: GameLogic
     let graphics: GameGraphics
     var animation: any Animated?
     var downPos: GameVec?
-    /// Where the pointer is, or nil when it is outside the window
+    /// Where the pointer is, or nil when it is outside the board
     var mousePos: GameVec?
 
     var grid: Square.Grid { game.state.grid }
 
-    init(game: GameLogic) {
+    init(game: GameLogic, context: AppContext) {
         self.game = game
         self.graphics = .init(game: game)
+        self.placement = BoardPlacement(context: context, board: graphics.boardSize)
         game.startGame()
     }
 
-    func update(dt: Float) {
+    func update(_ time: FrameTime) {
+        let dt = Float(time.step)
         graphics.update(dt: dt)
         guard let root = animation else { return }
         root.update(dt: dt)
@@ -214,8 +241,8 @@ class GameWindow {
         }
     }
 
-    func draw(context: SharedCanvas) {
-        graphics.context = context
+    func draw(_ target: SharedDrawContext) {
+        graphics.context = target.canvas
         for spot in grid.allSquares {
             guard let base = graphics.blockInfo(spot) else { continue }
             let block = base.with(animModifyBlock(spot))
@@ -225,8 +252,8 @@ class GameWindow {
         graphics.context = nil
     }
 
-    /// Positions in `event` are in points, like all of the game's drawing
-    func event(_ event: InputEvent) {
+    /// Positions in `event` are in game units, like all of the game's drawing
+    func handle(_ event: InputEvent) -> Bool {
         switch event {
         case .pointerExit:
             mousePos = nil
@@ -236,7 +263,7 @@ class GameWindow {
 
         guard animation == nil else {
             downPos = nil
-            return
+            return true
         }
         if case .keyDown(let key, isRepeat: false) = event { keyDown(key) }
 
@@ -244,11 +271,12 @@ class GameWindow {
         case .pointerDown:
             downPos = mousePos
         case .pointerUp:
-            guard let down = downPos, let up = mousePos else { return }
+            guard let down = downPos, let up = mousePos else { return true }
             swipe(from: down, to: up)
         default:
             break
         }
+        return true
     }
 
     private func keyDown(_ key: Key) {
