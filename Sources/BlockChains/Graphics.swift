@@ -253,18 +253,31 @@ class BlockInterpolate: BlockAnimation {
     var remainder: Float? { val.remainder }
 }
 
+/// Fades blocks out in a wave, mostly from left to right but also from top to bottom
 class BlockFader: BlockAnimation {
-    let spots: Set<Square>
+    /// How much later the fade starts for each cell to the right and down, in seconds
+    static let waveDelay = GameVec(0.05, 0.02)
+
+    /// When each block starts to fade; the first starts at zero
+    let starts: [Square: Float]
+    /// How long each block takes to fade
+    let fadeTime: Float
     let val: AnimationInterval
 
     init(_ locs: [Square], time: Float) {
-        self.spots = .init(locs)
-        self.val = .init(total: time)
+        let delays = locs.map { dot($0.asFloat, BlockFader.waveDelay) }
+        let first = delays.min() ?? 0
+        let last = delays.max() ?? 0
+        // the same block can be in more than one combo
+        self.starts = .init(zip(locs, delays.map { $0 - first }), uniquingKeysWith: { a, _ in a })
+        self.fadeTime = time
+        self.val = .init(total: time + last - first)
     }
 
     func modifyBlock(_ spot: Square) -> GameGraphics.BlockInfo? {
-        guard spots.contains(spot) else { return nil }
-        return .init(opacity: 1 - val.fraction)
+        guard let start = starts[spot] else { return nil }
+        let elapsed = val.fraction * val.total - start
+        return .init(opacity: 1 - max(0, min(1, elapsed / fadeTime)))
     }
 
     func update(dt: Float) { val.update(dt: dt) }
