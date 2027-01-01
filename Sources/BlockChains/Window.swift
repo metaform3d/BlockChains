@@ -20,6 +20,10 @@ enum Times {
     static let wallDust: Float = 0.8
     /// Before what the first blocks set off starts
     static let secondaryDelay: Float = 0.2
+    /// After a nuke turns blocks into shots, before the first of them fires
+    static let volleyFuse: Float = 0.3
+    /// From one of these shots firing to the next
+    static let volley: Float = 0.6
     /// Showing a possible swap: the block moving out, and back again
     static let hintOut: Float = 0.5
     static let hintBack: Float = 0.3
@@ -95,6 +99,16 @@ class GameWindow: Layer, SharedDrawing {
             animateBlock(a, sq0: a, sq1: b),
             animateBlock(b, sq0: b, sq1: a),
         ])
+        if let shot = game.state.nukeShotSwap(swap), let volleys = game.fireworks(swap) {
+            return AnimationGang(.serial, [
+                moveTo,
+                AnimationEvent {
+                    self.game.apply(deltas: [swap])
+                    self.game.state.makeShots(color: shot.color, axis: shot.axis)
+                },
+                animateFireworks(volleys)
+            ])
+        }
         let direct = game.state.swapDirectScoring(swap) + game.precomputeSwapScore(a, b)
         if direct.isEmpty {
             return AnimationGang(.serial, [
@@ -112,6 +126,19 @@ class GameWindow: Layer, SharedDrawing {
             },
             animateScoring(direct: direct, swap: swap)!
         ])
+    }
+
+    func animateFireworks(_ volleys: [[GameState.Blast]]) -> any Animated {
+        func delayed(_ delay: Float, _ anim: any Animated) -> any Animated {
+            AnimationGang(.serial, [AnimationInterval(total: delay), anim])
+        }
+        return AnimationGang(.parallel, volleys.enumerated().map { i, blasts in
+            delayed(Times.volleyFuse + Float(i) * Times.volley, AnimationGang(.parallel, blasts.enumerated().map { j, blast in
+                delayed(Float(j) * Times.secondaryDelay,
+                        // only these squares: others on the lines may be shots waiting to fire
+                        animateEffects(blast.lines, erased: blast.erased, apply: [.score(blast.erased, nil)]))
+            }))
+        })
     }
 
     func animateScoring() -> any Animated? {
@@ -142,10 +169,15 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func animateScoring(events: [GameState.Delta]) -> any Animated? {
+        guard !events.isEmpty else { return nil }
+        return animateEffects(events, erased: events.flatMap(game.state.blocksErased), apply: events)
+    }
+
+    /// The lines, fading blocks and wall damage of events that happen together. `changes` are
+    /// applied to the board when the blocks have faded.
+    func animateEffects(_ events: [GameState.Delta], erased: [Square], apply changes: [GameState.Delta]) -> any Animated {
         var anim: [any Animated] = []
-        var fade: [Square] = []
         for event in events {
-            fade.append(contentsOf: game.state.blocksErased(delta: event))
             switch event {
             case .line(let origin, let axis):
                 anim.append(LineSmasher(graphics, origin, axis: axis, time: Times.smashLine))
@@ -155,10 +187,13 @@ class GameWindow: Layer, SharedDrawing {
                 fatalError()
             }
         }
-        if !fade.isEmpty {
-            anim.append(BlockFader(fade, time: Times.fadeBlock))
-        }
-        guard !anim.isEmpty else { return nil }
+        // the blocks go as soon as they have faded, or they would show again until the rest is done
+        anim.append(AnimationGang(.serial, [
+            BlockFader(erased, time: erased.isEmpty ? 0 : Times.fadeBlock),
+            AnimationEvent {
+                self.game.apply(deltas: changes)
+            }
+        ]))
         let walls = game.wallsDamaged(by: events)
         if !walls.isEmpty {
             anim.append(AnimationGang(.serial, [
@@ -166,12 +201,7 @@ class GameWindow: Layer, SharedDrawing {
                 WallDamager(game, walls)
             ]))
         }
-        return AnimationGang(.serial, [
-            AnimationGang(.parallel, anim),
-            AnimationEvent { 
-                self.game.apply(deltas: events)
-            }
-        ])
+        return AnimationGang(.parallel, anim)
     }
 
     func animateMultiCascade() -> any Animated? {

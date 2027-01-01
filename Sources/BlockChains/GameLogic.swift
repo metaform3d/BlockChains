@@ -324,6 +324,60 @@ struct GameState {
         }
     }
 
+    /// Whether a swap does something whatever the colors around it
+    func swapHasEffect(_ swap: Delta) -> Bool {
+        !swapDirectScoring(swap).isEmpty || nukeShotSwap(swap) != nil
+    }
+
+    /// For a swap of a nuke and a shot: the color and axis of the shot, and where they both end up
+    func nukeShotSwap(_ swap: Delta) -> (color: Int, axis: Axis2D, shot: Square, nuke: Square)? {
+        guard case .swap(let a, let b) = swap else { fatalError() }
+        return switch (board[a], board[b]) {
+        case (.nuke, .colorShot(let color, let axis)): (color, axis, a, b)
+        case (.colorShot(let color, let axis), .nuke): (color, axis, b, a)
+        default: nil
+        }
+    }
+
+    /// Turn the plain blocks of a color into shots
+    mutating func makeShots(color: Int, axis: Axis2D) {
+        for spot in grid.allSquares {
+            if case .plain(color) = board[spot] { board[spot] = .colorShot(color, axis) }
+        }
+    }
+
+    /// Shots firing at the same time, and all the blocks that they destroy
+    struct Blast {
+        let lines: [Delta]
+        let erased: [Square]
+    }
+
+    /// Fire `shots` one after another. Each gives a volley: its own blast, then those of the
+    /// other shots it sets off, and so on. The ones still to fire can't be destroyed before
+    /// their turn. `nuke` goes with the first.
+    func volleys(_ shots: [Square], nuke: Square) -> [[Blast]] {
+        func shotLine(_ spot: Square, _ board: Square.GridField<Square.Grid, BlockType>) -> Delta? {
+            guard case .colorShot(_, let axis) = board[spot] else { return nil }
+            return .line(spot, axis)
+        }
+        var alt = self
+        var waiting = Set(shots)
+        var extra: Set<Square> = [nuke]
+        return shots.map { shot in
+            waiting.remove(shot)
+            var blasts: [Blast] = []
+            var lines = [shotLine(shot, alt.board)!]
+            while !lines.isEmpty {
+                let erased = Set(lines.flatMap(alt.blocksErased)).union(extra).subtracting(waiting)
+                extra = []
+                blasts.append(.init(lines: lines, erased: Array(erased)))
+                lines = erased.filter { $0 != shot }.compactMap { shotLine($0, alt.board) }
+                for spot in erased { alt.board[spot] = .empty }
+            }
+            return blasts
+        }
+    }
+
     func secondaryScoring(_ swap: Delta?, direct: [Delta]) -> [Delta] {
         var processed: Set<Square> = []
         if let swap {
@@ -613,13 +667,24 @@ class GameLogic {
         return alt.comboScoreAfterSwap(.swap(a, b))
     }
 
+    /// What happens after a nuke and a shot are swapped, and all plain blocks of the shot's
+    /// color have become shots: every shot of the color fires, the swapped one first.
+    func fireworks(_ swap: GameState.Delta) -> [[GameState.Blast]]? {
+        guard let (color, axis, first, nuke) = state.nukeShotSwap(swap) else { return nil }
+        var alt = state
+        alt.apply(delta: swap)
+        alt.makeShots(color: color, axis: axis)
+        let others = alt.grid.allSquares.filter { $0 != first && alt.board[$0]?.color == color }
+        return alt.volleys([first] + rng.shuffled(from: others), nuke: nuke)
+    }
+
     func allPossibleSwaps() -> [GameState.Delta] {
         var result: [GameState.Delta] = []
         var alt = state
         for a in state.grid.allSquares {
             func trySwap(b: Square) {
                 guard let swap = alt.validSwap(a, b) else { return }
-                let direct = !alt.swapDirectScoring(swap).isEmpty
+                let direct = alt.swapHasEffect(swap)
                 alt.apply(delta: swap)
                 if direct || !alt.comboScoreAfterSwap(swap).isEmpty {
                     result.append(swap)
@@ -637,7 +702,7 @@ class GameLogic {
         for a in state.grid.allSquares {
             func trySwap(b: Square) -> Bool {
                 guard let swap = alt.validSwap(a, b) else { return false }
-                if !alt.swapDirectScoring(swap).isEmpty { return true }
+                if alt.swapHasEffect(swap) { return true }
                 alt.apply(delta: swap)
                 if !alt.comboScoreAfterSwap(swap).isEmpty {
                     return true
