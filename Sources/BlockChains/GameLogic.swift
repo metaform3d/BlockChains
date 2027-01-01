@@ -291,6 +291,12 @@ struct GameState {
             )]
         }
 
+        /// The line through `center`, where the bomb ends up, and those on either side of it
+        func threeLines(_ center: Square, _ axis: Axis2D) -> [Delta] {
+            let d: Square = axis == .x ? .down : .left
+            return [validLine(center - d, axis), validLine(center, axis), validLine(center + d, axis)].compactMap(\.self)
+        }
+
         guard case .swap(let a, let b) = swap else { fatalError() }
         guard let tA = board[a], let tB = board[b] else { return [] }
         switch (tA, tB) {
@@ -310,15 +316,19 @@ struct GameState {
             let axis: Axis2D = a.x == b.x ? .y : .x
             return [.line(a, axis), .line(b, axis.opposite)]
         case (.bomb, .colorShot(_, let axis)):
-            let d: Square = axis == .x ? .down : .left
-            return [validLine(b - d, axis), validLine(b, axis), validLine(b + d, axis)].compactMap(\.self)
+            return threeLines(b, axis)
         case (.colorShot(_, let axis), .bomb):
-            let d: Square = axis == .x ? .down : .left
-            return [validLine(a - d, axis), validLine(a, axis), validLine(a + d, axis)].compactMap(\.self)
+            return threeLines(a, axis)
+        case (.bomb, .nuke):
+            return threeLines(b, .x) + threeLines(b, .y)
+        case (.nuke, .bomb):
+            return threeLines(a, .x) + threeLines(a, .y)
         case (.nuke, .plain(let color)):
             return nukeColor(color)
         case (.plain(let color), .nuke):
             return nukeColor(color)
+        case (.nuke, .nuke):
+            return [.score(grid.allSquares.filter { board[$0]!.mobile }, nil)]
         default:
             return []
         }
