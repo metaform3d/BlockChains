@@ -620,7 +620,21 @@ struct GameState {
 // MARK: Game Logic
 // The state of the board and alternate board evolutions
 
+/// What the new blocks are like
+enum EmitMode {
+    /// Plain blocks of any color
+    case random
+    /// Plain blocks with colors that never make a match by themselves
+    case stable
+    /// Like random, but sometimes a shot or a bomb
+    case active
+}
+
 class GameLogic {
+    /// How often a new block is one of these, in active mode
+    static let shotChance: Float = 0.06
+    static let bombChance: Float = 0.02
+
     typealias Block = GameState.BlockType
     var state = GameState()
     let rng = Random()
@@ -650,21 +664,25 @@ class GameLogic {
             default: continue
             }
             if colors[spot] == nil {
-                // any color but those that would complete a line of three. There is always one left:
-                // the lines end in the block to the left, the one above, or the swap's color
-                var allowed = Set(GameGraphics.blockColor.indices)
-                for step: Square in [.right, .down] {
-                    for (a, b) in [(spot - step - step, spot - step), (spot - step, spot + step),
-                                   (spot + step, spot + step + step)] {
-                        if let color = colors[a], color == colors[b] { allowed.remove(color) }
-                    }
-                }
-                let choices = allowed.sorted()
-                colors[spot] = choices[rng.integer(choices.count)]
+                colors[spot] = quietColor(at: spot, among: colors)
             }
             state.board[spot] = axis.map { .colorShot(colors[spot]!, $0) } ?? .plain(colors[spot]!)
         }
         return true
+    }
+
+    /// A random color for `spot` that doesn't complete a line of three. There is always one:
+    /// the neighbors rule out at most two colors along each axis, which leaves one of five.
+    private func quietColor(at spot: Square, among colors: [Square: Int]) -> Int {
+        var allowed = Set(GameGraphics.blockColor.indices)
+        for step: Square in [.right, .down] {
+            for (a, b) in [(spot - step - step, spot - step), (spot - step, spot + step),
+                           (spot + step, spot + step + step)] {
+                if let color = colors[a], color == colors[b] { allowed.remove(color) }
+            }
+        }
+        let choices = allowed.sorted()
+        return choices[rng.integer(choices.count)]
     }
 
     func randomColor() -> Int {
@@ -727,28 +745,59 @@ class GameLogic {
         return false
     }
 
-    func cascade() -> [GameState.Delta] {
-        randomizeEmitColors(events: state.slotGravity())
-    }
-
     /// Everything that falls until the board is settled, in steps: the moves of a step happen
     /// at the same time.
-    func multiCascade() -> [[GameState.Delta]] {
+    func multiCascade(emit mode: EmitMode) -> [[GameState.Delta]] {
         var steps: [[GameState.Delta]] = []
         var alt = state
         while true {
-            // the new blocks need their colors now, since they may fall further
-            let step = randomizeEmitColors(events: alt.slotGravity())
-            guard !step.isEmpty else { return steps }
+            // the new blocks have to be there now, since they may fall further
+            let step = alt.slotGravity().map { event in
+                guard case .emit(let spot, _) = event else { return event }
+                return .emit(spot, newBlock(mode))
+            }
+            guard !step.isEmpty else {
+                if mode == .stable { quietEmits(&steps, settled: alt) }
+                return steps
+            }
             step.forEach { alt.apply(delta: $0) }
             steps.append(step)
         }
     }
 
-    private func randomizeEmitColors(events: [GameState.Delta]) -> [GameState.Delta] {
-        return events.map { event in
-            guard case .emit(let spot, _) = event else { return event }
-            return .emit(spot, .plain(randomColor()))
+    private func newBlock(_ mode: EmitMode) -> Block {
+        if mode == .active {
+            let roll = rng.uniform()
+            if roll < GameLogic.bombChance { return .bomb }
+            if roll < GameLogic.bombChance + GameLogic.shotChance {
+                return .colorShot(randomColor(), rng.boolean() ? .x : .y)
+            }
+        }
+        return .plain(randomColor())
+    }
+
+    /// Recolor the new blocks so that none is in a line of three where it ends up, in the
+    /// `settled` board that `steps` lead to
+    private func quietEmits(_ steps: inout [[GameState.Delta]], settled: GameState) {
+        // where each new block ends up, and the event that made it
+        var emits: [Square: (step: Int, event: Int, top: Square)] = [:]
+        for (i, step) in steps.enumerated() {
+            for (j, event) in step.enumerated() {
+                switch event {
+                case .emit(let spot, _): emits[spot] = (i, j, spot)
+                case .slide(let src, let dst): emits[dst] = emits.removeValue(forKey: src)
+                default: fatalError()
+                }
+            }
+        }
+        var colors: [Square: Int] = [:]
+        for spot in settled.grid.allSquares where emits[spot] == nil {
+            colors[spot] = settled.board[spot]!.color
+        }
+        for (spot, emit) in emits {
+            let color = quietColor(at: spot, among: colors)
+            colors[spot] = color
+            steps[emit.step][emit.event] = .emit(emit.top, .plain(color))
         }
     }
 

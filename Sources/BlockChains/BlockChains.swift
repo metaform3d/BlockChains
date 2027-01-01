@@ -11,7 +11,7 @@ struct BlockChains: App {
     init(context: AppContext) {
         self.context = context
         self.window = GameWindow(game: GameLogic(), context: context)
-        self.controls = Controls(slowMotion: window.slowMotion)
+        self.controls = Controls(settings: window.settings)
         context.addLayer(window)
         controls.layout.show(in: context)
         context.focus(window)

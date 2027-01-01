@@ -63,7 +63,7 @@ class GameWindow: Layer, SharedDrawing {
     var downPos: GameVec?
     /// Where the pointer is, or nil when it is outside the board
     var mousePos: GameVec?
-    let slowMotion = SlowMotion()
+    let settings = Settings()
 
     var grid: Square.Grid { game.state.grid }
 
@@ -75,7 +75,7 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func update(_ time: FrameTime) {
-        let dt = Float(time.step / slowMotion.dilation)
+        let dt = Float(time.step / settings.slowMotion.dilation)
         graphics.update(dt: dt)
         guard let root = animation else { return }
         root.update(dt: dt)
@@ -205,7 +205,7 @@ class GameWindow: Layer, SharedDrawing {
     }
 
     func animateMultiCascade() -> any Animated? {
-        let stages = game.multiCascade()
+        let stages = game.multiCascade(emit: settings.emitMode)
         guard !stages.isEmpty else { return nil }
         return AnimationGang(.serial, stages.flatMap { stage -> [any Animated] in
             let slides = stage.compactMap { event -> (any Animated)? in
